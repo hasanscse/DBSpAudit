@@ -1,0 +1,113 @@
+@{
+    ViewData["Title"] = "User guide";
+    var role = User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "Viewer";
+    bool isViewer = User.IsInRole("Viewer");
+}
+
+<div class="d-flex align-items-start justify-content-between flex-wrap gap-2 mb-3">
+    <div>
+        <h3 class="fw-bold mb-1" style="letter-spacing:-0.02em;">User guide</h3>
+        <div class="text-muted small">How to find out who changed something on the SQL Server, and what the code looked like before.</div>
+    </div>
+    <button type="button" class="btn btn-outline-secondary btn-sm no-print" onclick="window.print()">
+        Print or save as PDF
+    </button>
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-3 no-print">
+        <div class="guide-toc">
+            <a class="guide-toc-link" href="#sec1">1. What you can do</a>
+            <a class="guide-toc-link" href="#sec2">2. Sign in</a>
+            <a class="guide-toc-link" href="#sec3">3. Read the dashboard</a>
+            <a class="guide-toc-link" href="#sec4">4. Find a change</a>
+            <a class="guide-toc-link" href="#sec5">5. Read one change</a>
+            <a class="guide-toc-link" href="#sec6">6. See what changed in the code</a>
+            <a class="guide-toc-link" href="#sec7">7. See who wrote each line</a>
+            <a class="guide-toc-link" href="#sec8">8. Find lost code</a>
+            <a class="guide-toc-link" href="#sec9">9. Who, which PC, which IP</a>
+            <a class="guide-toc-link" href="#sec10">10. What the log cannot show</a>
+            <a class="guide-toc-link" href="#sec11">11. Common questions</a>
+        </div>
+    </div>
+
+    <div class="col-lg-9">
+        <div class="saas-card p-4 mb-3" id="sec1">
+            <h5 class="fw-bold mb-2">1. What you can do</h5>
+            <p class="small mb-2">MSSQL Audit keeps a log of changes on the SQL Server: procedures, views, functions, triggers, tables and permissions. For code, it also keeps the older versions.</p>
+            <p class="small mb-3">You have the <b>@role</b> role. @(isViewer ? "You can read everything here, and nothing you click can change a database." : "You can inspect all logs, install audit triggers into databases, map PC owners, and manage users.")</p>
+            <table class="table saas-table small mb-0">
+                <thead><tr><th>You want to</th><th>Go to</th></tr></thead>
+                <tbody>
+                    <tr><td>See what happened lately</td><td><a href="~/Audit/Dashboard">Dashboard</a>, then <a href="#sec3">read the dashboard</a></td></tr>
+                    <tr><td>Find who changed a procedure</td><td><a href="~/Audit/Changes">Change log</a>, then <a href="#sec4">find a change</a></td></tr>
+                    <tr><td>Know who wrote a line of code</td><td><a href="#sec7">See who wrote each line</a></td></tr>
+                    <tr><td>Get back code that disappeared</td><td><a href="#sec8">Find lost code</a></td></tr>
+                    <tr><td>Know whose PC it was</td><td><a href="~/Audit/Computers">PCs</a>, then <a href="#sec9">who, which PC and which IP</a></td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="saas-card p-4 mb-3" id="sec2">
+            <h5 class="fw-bold mb-2">2. Sign in</h5>
+            <ol class="small mb-0">
+                <li class="mb-1">Your user name. An administrator gives it to you.</li>
+                <li class="mb-1">Your password. The eye button shows what you typed.</li>
+                <li class="mb-1">Tick <b>Change password after signing in</b> if you want to change your password right after signing in.</li>
+                <li>Sign in.</li>
+            </ol>
+        </div>
+
+        <div class="saas-card p-4 mb-3" id="sec3">
+            <h5 class="fw-bold mb-2">3. Read the dashboard</h5>
+            <p class="small mb-0">The Dashboard displays total recorded changes, <b>Lost code</b> (highlighted in red when 5 or more lines were removed), active logins and PCs, and changed databases vs registered databases. The <b>Code that lost lines</b> feed lists recent deletions at the bottom.</p>
+        </div>
+
+        <div class="saas-card p-4 mb-3" id="sec4">
+            <h5 class="fw-bold mb-2">4. Find a change</h5>
+            <p class="small mb-0">On <a href="~/Audit/Changes">Change log</a>, filter by Database, Login, PC, Period, Show (All changes / Code / Lost code / Old code came back), Action (Create / Alter / Drop), or free-text search across procedure name, person, IP, or SQL text. Press <kbd>Ctrl</kbd>+<kbd>K</kbd> anytime for quick command search.</p>
+        </div>
+
+        <div class="saas-card p-4 mb-3" id="sec5">
+            <h5 class="fw-bold mb-2">5. Read one change</h5>
+            <p class="small mb-0">Each timeline row shows the action badge, object schema &amp; name, database &amp; version number, warning badges (lost lines / revert match), SQL login (and assigned person), workstation name &amp; IP classification, and net <code>+added / -removed</code> line blocks.</p>
+        </div>
+
+        <div class="saas-card p-4 mb-3" id="sec6">
+            <h5 class="fw-bold mb-2">6. See what changed in the code</h5>
+            <p class="small mb-0">Click any change row to open the GitHub-style inspector. Compare any two saved versions side-by-side (<b>Split</b>) or inline (<b>Unified</b>), toggle <b>Changes only</b> to hide unchanged code, or copy/download the full <code>.sql</code> definition.</p>
+        </div>
+
+        <div class="saas-card p-4 mb-3" id="sec7">
+            <h5 class="fw-bold mb-2">7. See who wrote each line</h5>
+            <p class="small mb-0">Switch to the <b>Blame</b> tab inside any procedure inspector. Every line shows the exact version number, person/login, PC name, and timestamp where that line was last introduced or edited — click any version badge to inspect that commit.</p>
+        </div>
+
+        <div class="saas-card p-4 mb-3" id="sec8">
+            <h5 class="fw-bold mb-2">8. Find lost code</h5>
+            <p class="small mb-0">Edits that remove 5 or more lines are flagged with a red border and <b>N lines of code removed</b>. If someone saves code that matches an earlier saved version, the portal marks <b>Same as old version N</b> so accidental overwrites or reverts are spotted instantly.</p>
+        </div>
+
+        <div class="saas-card p-4 mb-3" id="sec9">
+            <h5 class="fw-bold mb-2">9. Who, which PC, which IP</h5>
+            <p class="small mb-0">The <a href="~/Audit/Computers">PCs</a> page groups changes by workstation hostname, classifies SQL client addresses as <b>Public IP</b>, <b>Local network IP</b>, or <b>Same machine</b>, and lets administrators assign a Person name and Local IP to each workstation.</p>
+        </div>
+
+        <div class="saas-card p-4 mb-3" id="sec10">
+            <h5 class="fw-bold mb-2">10. What the log cannot show</h5>
+            <ul class="small mb-0">
+                <li>Edits performed before audit objects were installed or while the DDL trigger was paused (only the live baseline captured by the background collector is available).</li>
+                <li>Row-by-row table column old/new values for ad-hoc queries outside <code>SP_Call</code>.</li>
+                <li>Sensitive parameters on SP calls whose calltype contains <code>PASS</code>, <code>PWD</code>, <code>LOGIN</code>, <code>TOKEN</code>, or <code>SECRET</code> (automatically masked).</li>
+            </ul>
+        </div>
+
+        <div class="saas-card p-4" id="sec11">
+            <h5 class="fw-bold mb-2">11. Common questions</h5>
+            <div class="small">
+                <p class="mb-2"><b>Can I track ERP stored procedure executions too?</b><br />Yes — wire <code>DBSpAudit.Data</code> (<code>SP_Call.ExecuteAsync</code>) and <code>AuditService</code> into your ERP. Every write call logs UserId, ComCod, TerminalId, ClientIp, SessionId, Parameters, Result, and DurationMs into <b>SP data calls</b>.</p>
+                <p class="mb-0"><b>Does auditing ever block developers from altering a procedure?</b><br />No. The DDL trigger wraps logging in <code>TRY/CATCH</code> so SQL edits always succeed even if logging encounters an issue.</p>
+            </div>
+        </div>
+    </div>
+</div>

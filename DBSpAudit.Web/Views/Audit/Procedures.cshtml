@@ -1,0 +1,125 @@
+@{
+    ViewData["Title"] = "Procedures";
+    bool isAdmin = User.IsInRole("Admin");
+}
+
+<div class="d-flex align-items-start justify-content-between flex-wrap gap-2 mb-3">
+    <div>
+        <h3 class="fw-bold mb-1" style="letter-spacing:-0.02em;">Procedures &amp; SQL objects</h3>
+        <div class="text-muted small">Every procedure, view, function, and trigger in <b id="lblProcDb">-</b>.</div>
+    </div>
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+        <span id="badgeAuditTables" class="badge text-bg-secondary">Tables: ?</span>
+        <span id="badgeDdlTrig" class="badge text-bg-secondary">Trigger: ?</span>
+        @if (isAdmin)
+        {
+            <button id="btnInstallAudit" type="button" class="btn btn-primary btn-sm" style="display:none;"><i class="bi bi-download me-1"></i>Install audit in this database</button>
+            <button id="btnToggleTrig" type="button" class="btn btn-outline-secondary btn-sm" style="display:none;"></button>
+        }
+    </div>
+</div>
+
+<div class="saas-card p-3 mb-3">
+    <div class="row g-2 align-items-end">
+        <div class="col-md-5">
+            <label class="form-label small fw-semibold mb-1">Object name</label>
+            <input id="pName" type="text" class="form-control form-control-sm" placeholder="Filter by procedure or view name" />
+        </div>
+        <div class="col-md-3">
+            <label class="form-label small fw-semibold mb-1">Modified within</label>
+            <select id="pDays" class="form-select form-select-sm">
+                <option value="0">Any time</option>
+                <option value="1">Last 1 day</option>
+                <option value="7">Last 7 days</option>
+                <option value="30">Last 30 days</option>
+            </select>
+        </div>
+        <div class="col-md-2">
+            <button id="btnProcSearch" type="button" class="btn btn-dark btn-sm w-100">Search</button>
+        </div>
+    </div>
+</div>
+
+<div class="saas-card p-3">
+    <table id="gvProcs" class="table saas-table table-hover w-100"></table>
+</div>
+
+@section Scripts {
+<script>
+let dtProcs, rowsProcs = [];
+
+function loadProcStatusAndList() {
+    const db = funGetDatabase();
+    if (!db) return;
+    $('#lblProcDb').text(db);
+
+    sendAjaxRequest(`${basicurl}Audit/GetStatus`, 'GET', { database: db }, function (json) {
+        if (json.objError.length) return;
+        const s = json.obj;
+        $('#badgeAuditTables').attr('class', 'badge ' + (s.tablesInstalled ? 'text-bg-success' : 'text-bg-secondary'))
+            .text('Audit tables: ' + (s.tablesInstalled ? 'installed' : 'not installed'));
+        let tTxt = 'not created', tCls = 'text-bg-secondary';
+        if (s.triggerExists) { tTxt = s.triggerEnabled ? 'enabled' : 'paused'; tCls = s.triggerEnabled ? 'text-bg-success' : 'text-bg-warning'; }
+        $('#badgeDdlTrig').attr('class', 'badge ' + tCls).text('DDL trigger: ' + tTxt);
+
+        const need = !s.tablesInstalled || !s.triggerExists;
+        $('#btnInstallAudit').toggle(need && s.canInstall);
+        if (s.triggerExists) {
+            $('#btnToggleTrig').show()
+                .html(s.triggerEnabled ? '<i class="bi bi-pause-circle me-1"></i>Pause recording' : '<i class="bi bi-play-circle me-1"></i>Resume recording')
+                .data('enable', !s.triggerEnabled);
+        } else {
+            $('#btnToggleTrig').hide();
+        }
+    });
+
+    sendAjaxRequest(`${basicurl}Audit/GetProcedures`, 'GET', {
+        database: db,
+        storedProcedure: $('#pName').val().trim(),
+        days: $('#pDays').val()
+    }, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        rowsProcs = json.obj || [];
+        if (dtProcs) dtProcs.destroy();
+        $('#gvProcs').empty();
+        dtProcs = $('#gvProcs').DataTable({
+            data: rowsProcs,
+            ordering: false,
+            pageLength: 25,
+            searching: false,
+            scrollX: true,
+            columns: [
+                { title: 'Object', data: 'procName', render: (d, t, f) => `<div class="fw-semibold">${escapeHtml(f.schemaName)}.${escapeHtml(d)}</div><div class="small text-muted">${escapeHtml(f.objectType)}</div>` },
+                { title: 'Created', data: 'createDate' },
+                { title: 'Last modified', data: 'modifyDate' },
+                { title: 'Last changed by', data: 'lastLogin', render: (d, t, f) => f.lastAuditTime ? `<div class="fw-medium">${escapeHtml(f.lastPerson || d)}</div><div class="small text-muted">${escapeHtml(f.lastHost)} (${escapeHtml(f.lastIp)}) &middot; ${escapeHtml(f.lastAuditTime)}</div>` : '<span class="text-muted small">No DDL edit logged yet</span>' },
+                { title: 'Versions', data: 'versionCount', className: 'text-center', render: d => `<span class="badge text-bg-light border">${d}</span>` },
+                { title: '', data: null, render: (d, t, f) => `<button type="button" class="btn btn-sm btn-outline-primary" onclick="openInspectPage('${escapeHtml(funGetDatabase())}','${escapeHtml(f.schemaName)}','${escapeHtml(f.procName)}',0)"><i class="bi bi-git me-1"></i>Diff &amp; Blame</button>` }
+            ]
+        });
+    });
+}
+
+$('#btnInstallAudit').on('click', function () {
+    const db = funGetDatabase();
+    sendAjaxRequest(`${basicurl}Audit/Install`, 'POST', { database: db }, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        successAlert('Audit tables & DDL trigger installed in ' + db);
+        loadProcStatusAndList();
+    });
+});
+
+$('#btnToggleTrig').on('click', function () {
+    const db = funGetDatabase();
+    const enable = $(this).data('enable') === true;
+    sendAjaxRequest(`${basicurl}Audit/SetTrigger`, 'POST', { database: db, enable: enable }, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        successAlert(enable ? 'Recording resumed' : 'Recording paused');
+        loadProcStatusAndList();
+    });
+});
+
+$(document).on('db:ready db:changed', loadProcStatusAndList);
+$('#btnProcSearch').on('click', loadProcStatusAndList);
+</script>
+}

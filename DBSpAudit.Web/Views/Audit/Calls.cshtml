@@ -1,0 +1,145 @@
+@{
+    ViewData["Title"] = "SP Data Calls";
+}
+
+<div class="d-flex align-items-start justify-content-between flex-wrap gap-2 mb-3">
+    <div>
+        <h3 class="fw-bold mb-1" style="letter-spacing:-0.02em;">SP data calls</h3>
+        <div class="text-muted small">Every data-changing stored procedure execution recorded via <code>SP_Call.ExecuteAsync</code> in <b id="lblCallsDb">-</b>.</div>
+    </div>
+</div>
+
+<div class="saas-card p-3 mb-3">
+    <div class="row g-2 align-items-end">
+        <div class="col-md-2">
+            <label class="form-label small fw-semibold mb-1">From</label>
+            <input id="lFrom" type="date" class="form-control form-control-sm" />
+        </div>
+        <div class="col-md-2">
+            <label class="form-label small fw-semibold mb-1">To</label>
+            <input id="lTo" type="date" class="form-control form-control-sm" />
+        </div>
+        <div class="col-md-2">
+            <label class="form-label small fw-semibold mb-1">User</label>
+            <input id="lUser" type="text" class="form-control form-control-sm" placeholder="User id" />
+        </div>
+        <div class="col-md-2">
+            <label class="form-label small fw-semibold mb-1">Terminal IP</label>
+            <input id="lIp" type="text" class="form-control form-control-sm" placeholder="192.168." />
+        </div>
+        <div class="col-md-2">
+            <label class="form-label small fw-semibold mb-1">Procedure / Calltype</label>
+            <input id="lSp" type="text" class="form-control form-control-sm" placeholder="SP_DEMO_ENTRY" />
+        </div>
+        <div class="col-md-1">
+            <label class="form-label small fw-semibold mb-1">Result</label>
+            <select id="lStatus" class="form-select form-select-sm">
+                <option value="">All</option>
+                <option value="1">Success</option>
+                <option value="0">Failed</option>
+            </select>
+        </div>
+        <div class="col-md-1">
+            <button id="btnLoadLogs" type="button" class="btn btn-dark btn-sm w-100">Apply</button>
+        </div>
+    </div>
+</div>
+
+<div class="saas-card p-3">
+    <table id="gvCalls" class="table saas-table table-hover w-100"></table>
+</div>
+
+<!-- Parameters Modal -->
+<div class="modal fade" id="CallModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header">
+                <h6 class="modal-title fw-bold" id="CallModalTitle">Call parameters</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <pre id="CallModalBody" class="p-3 rounded border bg-body-tertiary font-monospace small mb-0" style="white-space:pre-wrap;max-height:60vh;overflow:auto;"></pre>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+let dtCalls, rowsCalls = [];
+
+$(document).ready(function () {
+    const today = new Date();
+    const weekAgo = new Date();
+    weekAgo.setDate(today.getDate() - 7);
+    $('#lFrom').val(weekAgo.toISOString().slice(0, 10));
+    $('#lTo').val(today.toISOString().slice(0, 10));
+});
+
+function loadSpCalls() {
+    const db = funGetDatabase();
+    if (!db) return;
+    $('#lblCallsDb').text(db);
+    sendAjaxRequest(`${basicurl}Audit/GetLogs`, 'GET', {
+        database: db,
+        fromDate: $('#lFrom').val(),
+        toDate: $('#lTo').val(),
+        user: $('#lUser').val().trim(),
+        ip: $('#lIp').val().trim(),
+        storedProcedure: $('#lSp').val().trim(),
+        status: $('#lStatus').val()
+    }, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        rowsCalls = json.obj || [];
+        if (dtCalls) dtCalls.destroy();
+        $('#gvCalls').empty();
+        dtCalls = $('#gvCalls').DataTable({
+            data: rowsCalls,
+            ordering: false,
+            pageLength: 25,
+            searching: false,
+            scrollX: true,
+            columns: [
+                { title: 'Id', data: 'auditId', width: '60px' },
+                { title: 'Time', data: 'eventTime', width: '155px' },
+                { title: 'User', data: 'userId' },
+                { title: 'IP', data: 'clientIp', className: 'font-monospace small' },
+                { title: 'Terminal', data: 'terminalId' },
+                { title: 'Stored procedure', data: 'storedProcedure', className: 'fw-semibold' },
+                { title: 'Calltype', data: 'calltype', className: 'font-monospace small' },
+                { title: 'Result', data: 'isSuccess', render: (d, t, f) => d ? '<span class="badge text-bg-success">Success</span>' : `<span class="badge text-bg-danger" title="${escapeHtml(f.errorMessage)}">Failed</span>` },
+                { title: 'ms', data: 'durationMs', className: 'text-end' },
+                { title: '', data: null, render: (d, t, f, m) => `<button type="button" class="btn btn-sm btn-outline-secondary" onclick="viewCall(${m.row})"><i class="bi bi-eye"></i></button>` }
+            ],
+            language: { emptyTable: 'No stored procedure calls recorded in this database.' }
+        });
+    });
+}
+
+function viewCall(idx) {
+    const r = rowsCalls[idx];
+    if (!r) return;
+    let pretty = r.parameters || '{}';
+    try { pretty = JSON.stringify(JSON.parse(pretty), null, 2); } catch {}
+    $('#CallModalTitle').text(`SP Call #${r.auditId} — ${r.storedProcedure}`);
+    $('#CallModalBody').text(
+        `Database    : ${funGetDatabase()}\n` +
+        `Time        : ${r.eventTime}\n` +
+        `User        : ${r.userId} (Company ${r.comcod})\n` +
+        `Terminal IP : ${r.clientIp}\n` +
+        `Terminal    : ${r.terminalId}\n` +
+        `Session     : ${r.sessionId}\n` +
+        `Procedure   : ${r.storedProcedure}\n` +
+        `Calltype    : ${r.calltype}\n` +
+        `Path        : ${r.requestPath}\n` +
+        `Duration    : ${r.durationMs} ms\n` +
+        `Result      : ${r.isSuccess ? 'Success' : 'Failed - ' + r.errorMessage}\n\n` +
+        `Parameters:\n${pretty}`
+    );
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('CallModal')).show();
+}
+
+$(document).on('db:ready db:changed', loadSpCalls);
+$('#btnLoadLogs').on('click', loadSpCalls);
+</script>
+}

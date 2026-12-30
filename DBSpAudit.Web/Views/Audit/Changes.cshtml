@@ -1,0 +1,204 @@
+@{
+    ViewData["Title"] = "Change log";
+}
+
+<div class="d-flex align-items-start justify-content-between flex-wrap gap-2 mb-3">
+    <div>
+        <h3 class="fw-bold mb-1" style="letter-spacing:-0.02em;">Change log</h3>
+        <div class="text-muted small">Every recorded change, newest first. Times are <span id="lblTz">local time</span>.</div>
+    </div>
+    <div id="collectorPill" class="collector-pill" style="cursor:pointer;">
+        <i id="colIcon" class="bi bi-check-circle dot-ok"></i>
+        <span class="fw-semibold" id="colStatusText">Collector running</span>
+        <span class="text-muted" id="colLastChecked">Last checked ...</span>
+    </div>
+</div>
+
+<!-- Filter Bar (matches screenshot 3) -->
+<div class="saas-card p-3 mb-3">
+    <div class="row g-2 align-items-end">
+        <div class="col-md-3">
+            <label class="form-label small fw-semibold mb-1">Database</label>
+            <select id="cDb" class="form-select form-select-sm"></select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label small fw-semibold mb-1">Login</label>
+            <select id="cLogin" class="form-select form-select-sm"><option value="">Everyone</option></select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label small fw-semibold mb-1">PC</label>
+            <select id="cPc" class="form-select form-select-sm"><option value="">All PCs</option></select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label small fw-semibold mb-1">Period</label>
+            <select id="cPeriod" class="form-select form-select-sm">
+                <option value="7">Last 7 days</option>
+                <option value="30" selected>Last 30 days</option>
+                <option value="90">Last 90 days</option>
+                <option value="365">Last 1 year</option>
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label small fw-semibold mb-1">Show</label>
+            <select id="cShowSelect" class="form-select form-select-sm">
+                <option value="">All changes</option>
+                <option value="code">Code</option>
+                <option value="lost">Lost code</option>
+                <option value="reverted">Old code came back</option>
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label small fw-semibold mb-1">Action</label>
+            <select id="cAction" class="form-select form-select-sm">
+                <option value="">All actions</option>
+                <option value="Create">Create</option>
+                <option value="Alter">Alter</option>
+                <option value="Drop">Drop</option>
+                <option value="Grant">Grant</option>
+            </select>
+        </div>
+        <div class="col-md-4">
+            <label class="form-label small fw-semibold mb-1">Search</label>
+            <input id="cSearch" type="text" class="form-control form-control-sm" value="@ViewBag.InitialSearch" placeholder="Procedure, person, IP or SQL" />
+        </div>
+        <div class="col-md-2 d-flex gap-2">
+            <button id="btnCApply" type="button" class="btn btn-dark btn-sm flex-grow-1">Apply</button>
+            <button id="btnCReset" type="button" class="btn btn-outline-secondary btn-sm">Reset</button>
+        </div>
+    </div>
+</div>
+
+<!-- Pill Tabs -->
+<div class="mb-3">
+    <div class="pill-tabs" id="showPills">
+        <button type="button" class="pill-tab active" data-show="">All changes</button>
+        <button type="button" class="pill-tab" data-show="code">Code</button>
+        <button type="button" class="pill-tab" data-show="lost">Lost code</button>
+        <button type="button" class="pill-tab" data-show="reverted">Old code came back</button>
+    </div>
+</div>
+
+<!-- Summary Count & Hidden System Events -->
+<div class="d-flex align-items-center justify-content-between mb-2 px-1">
+    <div class="fw-bold" id="lblChangeCount">0 changes</div>
+    <div class="d-flex align-items-center gap-3 small">
+        <a href="javascript:void(0)" id="btnToggleSystem" class="text-decoration-none">Show 0 hidden system events</a>
+    </div>
+</div>
+
+<!-- Day-grouped Timeline -->
+<div id="timelineHost"></div>
+
+@section Scripts {
+<script>
+let includeSys = false;
+let currentShow = '@ViewBag.InitialShow';
+
+function setActiveShowPill(val) {
+    currentShow = val || '';
+    $('#cShowSelect').val(currentShow);
+    $('#showPills .pill-tab').removeClass('active');
+    $(`#showPills .pill-tab[data-show="${currentShow}"]`).addClass('active');
+}
+
+function loadChangeLog() {
+    const days = parseInt($('#cPeriod').val() || '30', 10);
+    const to = new Date();
+    const from = new Date();
+    from.setDate(to.getDate() - days);
+
+    const filter = {
+        database: $('#cDb').val() || '__ALL__',
+        fromDate: from.toISOString().slice(0, 10),
+        toDate: to.toISOString().slice(0, 10),
+        user: $('#cLogin').val() || '',
+        pc: $('#cPc').val() || '',
+        show: currentShow,
+        eventAction: $('#cAction').val() || '',
+        storedProcedure: $('#cSearch').val().trim(),
+        includeSystem: includeSys
+    };
+
+    sendAjaxRequest(`${basicurl}Audit/GetChangeLog`, 'GET', filter, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        const res = json.obj;
+
+        $('#lblTz').text(res.timeZoneLabel || 'local time');
+        $('#colStatusText').text(res.collectorRunning ? 'Collector running' : 'Collector paused');
+        $('#colIcon').attr('class', res.collectorRunning ? 'bi bi-check-circle dot-ok' : 'bi bi-pause-circle dot-paused');
+        $('#colLastChecked').text('Last checked ' + (res.collectorLastChecked || 'just now'));
+
+        const curLogin = $('#cLogin').val();
+        const $l = $('#cLogin').empty().append(new Option('Everyone', ''));
+        (res.availableLogins || []).forEach(x => $l.append(new Option(x, x)));
+        $l.val(curLogin);
+
+        const curPc = $('#cPc').val();
+        const $pc = $('#cPc').empty().append(new Option('All PCs', ''));
+        (res.availablePcs || []).forEach(x => $pc.append(new Option(x, x)));
+        $pc.val(curPc);
+
+        const items = res.items || [];
+        $('#lblChangeCount').text(`${fmtNumber(items.length)} changes`);
+        $('#btnToggleSystem').text(includeSys
+            ? `Hide ${fmtNumber(res.hiddenSystemCount)} system events`
+            : `Show ${fmtNumber(res.hiddenSystemCount)} hidden system events`);
+
+        const $host = $('#timelineHost').empty();
+        if (!items.length) {
+            $host.html('<div class="saas-card p-4 text-center text-muted small">No recorded changes match the selected filters.</div>');
+            return;
+        }
+
+        const groups = [];
+        const map = {};
+        items.forEach(item => {
+            if (!map[item.dayLabel]) {
+                map[item.dayLabel] = [];
+                groups.push({ day: item.dayLabel, rows: map[item.dayLabel] });
+            }
+            map[item.dayLabel].push(item);
+        });
+
+        groups.forEach(g => {
+            let rowsHtml = '';
+            g.rows.forEach(r => rowsHtml += renderChangeRowHtml(r));
+            $host.append(`
+            <div class="saas-card overflow-hidden mb-3">
+                <div class="px-3 py-2 small fw-semibold text-muted" style="background:var(--app-nav-hover);">${escapeHtml(g.day)}</div>
+                ${rowsHtml}
+            </div>`);
+        });
+    });
+}
+
+$('#collectorPill').on('click', function () {
+    sendAjaxRequest(`${basicurl}Audit/PulseCollector`, 'POST', null, function (json) {
+        if (!json.objError.length) {
+            successAlert('Collector synced.');
+            loadChangeLog();
+        }
+    });
+});
+
+$(document).on('db:ready', function () {
+    const $cDb = $('#cDb').empty().append(new Option('All databases', '__ALL__'));
+    $('#ddlDatabase option').each(function () { $cDb.append(new Option($(this).text(), $(this).val())); });
+    setActiveShowPill(currentShow);
+    loadChangeLog();
+});
+
+$('#showPills .pill-tab').on('click', function () { setActiveShowPill($(this).data('show')); loadChangeLog(); });
+$('#cShowSelect').on('change', function () { setActiveShowPill($(this).val()); loadChangeLog(); });
+$('#btnToggleSystem').on('click', function () { includeSys = !includeSys; loadChangeLog(); });
+$('#btnCApply').on('click', loadChangeLog);
+$('#btnCReset').on('click', function () {
+    $('#cDb').val('__ALL__');
+    $('#cLogin, #cPc, #cAction, #cSearch').val('');
+    $('#cPeriod').val('30');
+    setActiveShowPill('');
+    loadChangeLog();
+});
+$('#cSearch').on('keydown', function (e) { if (e.key === 'Enter') loadChangeLog(); });
+</script>
+}

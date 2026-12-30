@@ -1,0 +1,214 @@
+@{
+    ViewData["Title"] = "Dashboard";
+}
+
+<div class="d-flex align-items-start justify-content-between flex-wrap gap-2 mb-3">
+    <div>
+        <h3 class="fw-bold mb-1" style="letter-spacing:-0.02em;">Dashboard</h3>
+        <div class="text-muted small">Who changed what on your SQL Server. Times are <span id="lblTz">local time</span>.</div>
+    </div>
+    <div id="collectorPill" class="collector-pill" style="cursor:pointer;" title="Click to run collector check now">
+        <i id="colIcon" class="bi bi-check-circle dot-ok"></i>
+        <span class="fw-semibold" id="colStatusText">Collector running</span>
+        <span class="text-muted" id="colLastChecked">Last checked ...</span>
+    </div>
+</div>
+
+<!-- Filter Bar (matches screenshot 4/5) -->
+<div class="saas-card p-3 mb-3">
+    <div class="row g-2 align-items-end">
+        <div class="col-md-3">
+            <label class="form-label small fw-semibold mb-1">Database</label>
+            <select id="fDb" class="form-select form-select-sm"></select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label small fw-semibold mb-1">Login</label>
+            <select id="fLogin" class="form-select form-select-sm"><option value="">Everyone</option></select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label small fw-semibold mb-1">PC</label>
+            <select id="fPc" class="form-select form-select-sm"><option value="">All PCs</option></select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label small fw-semibold mb-1">Period</label>
+            <select id="fPeriod" class="form-select form-select-sm">
+                <option value="7">Last 7 days</option>
+                <option value="30" selected>Last 30 days</option>
+                <option value="90">Last 90 days</option>
+                <option value="365">Last 1 year</option>
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label small fw-semibold mb-1">Show</label>
+            <select id="fShow" class="form-select form-select-sm">
+                <option value="">All changes</option>
+                <option value="code">Code</option>
+                <option value="lost">Lost code (5+ lines removed)</option>
+                <option value="reverted">Old code came back</option>
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label small fw-semibold mb-1">Action</label>
+            <select id="fAction" class="form-select form-select-sm">
+                <option value="">All actions</option>
+                <option value="Create">Create</option>
+                <option value="Alter">Alter</option>
+                <option value="Drop">Drop</option>
+                <option value="Grant">Grant</option>
+            </select>
+        </div>
+        <div class="col-md-4">
+            <label class="form-label small fw-semibold mb-1">Search</label>
+            <input id="fSearch" type="text" class="form-control form-control-sm" placeholder="Procedure, person, IP or SQL" />
+        </div>
+        <div class="col-md-2 d-flex gap-2">
+            <button id="btnApply" type="button" class="btn btn-dark btn-sm flex-grow-1">Apply</button>
+            <button id="btnReset" type="button" class="btn btn-outline-secondary btn-sm">Reset</button>
+        </div>
+    </div>
+</div>
+
+<!-- 4 KPI Cards (matches screenshot 4/5) -->
+<div class="row g-3 mb-3">
+    <div class="col-6 col-lg-3">
+        <div class="saas-card p-3 h-100">
+            <div class="d-flex justify-content-between align-items-center">
+                <span class="kpi-title">Changes</span>
+                <i class="bi bi-git text-muted"></i>
+            </div>
+            <div class="kpi-value" id="kpiChanges">0</div>
+            <div class="kpi-sub" id="kpiPeriodSub">Last 30 days</div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="saas-card lost-alert-card p-3 h-100">
+            <div class="d-flex justify-content-between align-items-center">
+                <span class="kpi-title" style="color:var(--app-lost-accent);">Lost code</span>
+                <i class="bi bi-exclamation-triangle" style="color:var(--app-lost-accent);"></i>
+            </div>
+            <div class="kpi-value" style="color:var(--app-lost-accent);" id="kpiLost">0</div>
+            <div class="kpi-sub">Changes that removed 5 or more lines</div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="saas-card p-3 h-100">
+            <div class="d-flex justify-content-between align-items-center">
+                <span class="kpi-title">People and PCs</span>
+                <i class="bi bi-people text-muted"></i>
+            </div>
+            <div class="kpi-value" id="kpiLogins">0</div>
+            <div class="kpi-sub" id="kpiPcsSub">Logins, from 0 PCs</div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="saas-card p-3 h-100">
+            <div class="d-flex justify-content-between align-items-center">
+                <span class="kpi-title">Databases changed</span>
+                <i class="bi bi-database text-muted"></i>
+            </div>
+            <div class="kpi-value" id="kpiDbsChanged">0</div>
+            <div class="kpi-sub" id="kpiDbsReg">0 registered</div>
+        </div>
+    </div>
+</div>
+
+<!-- Code that lost lines -->
+<div class="saas-card overflow-hidden">
+    <div class="d-flex align-items-center justify-content-between px-3 py-3">
+        <div class="fw-bold">Code that lost lines</div>
+        <a href="~/Audit/Changes?show=lost" class="small text-decoration-none" id="linkSeeAllLost">See all 0</a>
+    </div>
+    <div id="lostFeed">
+        <div class="text-center text-muted py-4 border-top small">Loading...</div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+function getPeriodDates(days) {
+    const to = new Date();
+    const from = new Date();
+    from.setDate(to.getDate() - parseInt(days, 10));
+    return { fromDate: from.toISOString().slice(0, 10), toDate: to.toISOString().slice(0, 10) };
+}
+
+function populateDbScope() {
+    const $fDb = $('#fDb').empty().append(new Option('All databases', '__ALL__'));
+    $('#ddlDatabase option').each(function () {
+        $fDb.append(new Option($(this).text(), $(this).val()));
+    });
+}
+
+function loadAuditDashboard() {
+    const p = getPeriodDates($('#fPeriod').val() || '30');
+    const filter = {
+        database: $('#fDb').val() || '__ALL__',
+        fromDate: p.fromDate,
+        toDate: p.toDate,
+        user: $('#fLogin').val() || '',
+        pc: $('#fPc').val() || '',
+        show: $('#fShow').val() || '',
+        eventAction: $('#fAction').val() || '',
+        storedProcedure: $('#fSearch').val().trim()
+    };
+
+    sendAjaxRequest(`${basicurl}Audit/GetDashboard`, 'GET', filter, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        const d = json.obj;
+
+        $('#lblTz').text(d.timeZoneLabel || 'local time');
+        $('#colStatusText').text(d.collectorRunning ? 'Collector running' : 'Collector paused');
+        $('#colIcon').attr('class', d.collectorRunning ? 'bi bi-check-circle dot-ok' : 'bi bi-pause-circle dot-paused');
+        $('#colLastChecked').text('Last checked ' + (d.collectorLastChecked || 'just now'));
+
+        $('#kpiChanges').text(fmtNumber(d.totalChanges));
+        $('#kpiPeriodSub').text(`Last ${$('#fPeriod').val()} days`);
+        $('#kpiLost').text(fmtNumber(d.lostCodeCount));
+        $('#kpiLogins').text(fmtNumber(d.uniqueLogins));
+        $('#kpiPcsSub').text(`Logins, from ${fmtNumber(d.uniquePcs)} PCs`);
+        $('#kpiDbsChanged').text(fmtNumber(d.databasesChanged));
+        $('#kpiDbsReg').text(`${fmtNumber(d.databasesRegistered)} registered`);
+        $('#linkSeeAllLost').text(`See all ${fmtNumber(d.lostCodeCount)}`);
+
+        const curLogin = $('#fLogin').val();
+        const $l = $('#fLogin').empty().append(new Option('Everyone', ''));
+        (d.availableLogins || []).forEach(x => $l.append(new Option(x, x)));
+        $l.val(curLogin);
+
+        const curPc = $('#fPc').val();
+        const $pc = $('#fPc').empty().append(new Option('All PCs', ''));
+        (d.availablePcs || []).forEach(x => $pc.append(new Option(x, x)));
+        $pc.val(curPc);
+
+        const $feed = $('#lostFeed').empty();
+        if (!d.lostCodeChanges || !d.lostCodeChanges.length) {
+            $feed.html('<div class="text-center text-muted py-4 border-top small">No changes with 5+ removed lines found in this period.</div>');
+            return;
+        }
+        d.lostCodeChanges.forEach(c => $feed.append(renderChangeRowHtml(c)));
+    });
+}
+
+$('#collectorPill').on('click', function () {
+    sendAjaxRequest(`${basicurl}Audit/PulseCollector`, 'POST', null, function (json) {
+        if (!json.objError.length) {
+            successAlert('Collector synced.');
+            loadAuditDashboard();
+        }
+    });
+});
+
+$(document).on('db:ready', function () {
+    populateDbScope();
+    loadAuditDashboard();
+});
+$('#btnApply').on('click', loadAuditDashboard);
+$('#btnReset').on('click', function () {
+    $('#fDb').val('__ALL__');
+    $('#fLogin, #fPc, #fShow, #fAction, #fSearch').val('');
+    $('#fPeriod').val('30');
+    loadAuditDashboard();
+});
+$('#fSearch').on('keydown', function (e) { if (e.key === 'Enter') loadAuditDashboard(); });
+</script>
+}

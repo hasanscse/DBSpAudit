@@ -1,0 +1,131 @@
+@{
+    ViewData["Title"] = "Users & Roles";
+}
+
+<div class="d-flex align-items-start justify-content-between flex-wrap gap-2 mb-3">
+    <div>
+        <h3 class="fw-bold mb-1" style="letter-spacing:-0.02em;">Users &amp; Roles</h3>
+        <div class="text-muted small">Manage audit portal logins, Admin / Viewer roles, and password resets.</div>
+    </div>
+    <button id="btnNewUser" type="button" class="btn btn-dark btn-sm"><i class="bi bi-person-plus me-1"></i>New user</button>
+</div>
+
+<div class="saas-card p-3">
+    <table id="gvUsers" class="table saas-table table-hover w-100"></table>
+</div>
+
+<!-- User Modal -->
+<div class="modal fade" id="UserModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header"><h6 class="modal-title fw-bold" id="UserModalTitle">User</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <form id="userForm">
+                <div class="modal-body row g-2">
+                    <input type="hidden" id="uId" value="0" />
+                    <div class="col-md-6"><label class="form-label small fw-semibold">Username</label><input id="uName" class="form-control form-control-sm" required /></div>
+                    <div class="col-md-6"><label class="form-label small fw-semibold">Full name</label><input id="uFull" class="form-control form-control-sm" required /></div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Role</label>
+                        <select id="uRole" class="form-select form-select-sm"><option>Admin</option><option>Viewer</option></select>
+                    </div>
+                    <div class="col-md-4"><label class="form-label small fw-semibold">Employee ID</label><input id="uEmp" class="form-control form-control-sm" /></div>
+                    <div class="col-md-4"><label class="form-label small fw-semibold">Company code</label><input id="uCom" class="form-control form-control-sm" value="1001" required /></div>
+                    <div class="col-md-12">
+                        <label class="form-label small fw-semibold">Password <span class="text-muted fw-normal" id="lblPwdOpt"></span></label>
+                        <input id="uPwd" type="password" class="form-control form-control-sm" minlength="6" />
+                    </div>
+                    <div class="col-md-6 form-check ms-2 mt-2">
+                        <input class="form-check-input" type="checkbox" id="uAct" checked />
+                        <label class="form-check-label small" for="uAct">Active</label>
+                    </div>
+                    <div class="col-md-5 form-check mt-2">
+                        <input class="form-check-input" type="checkbox" id="uMcp" />
+                        <label class="form-check-label small" for="uMcp">Must change password</label>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-light" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-sm btn-primary">Save user</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+let users = [], dtUsers;
+
+function loadUsers() {
+    sendAjaxRequest(`${basicurl}Admin/GetUsers`, 'GET', null, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        users = json.obj || [];
+        if (dtUsers) dtUsers.destroy();
+        $('#gvUsers').empty();
+        dtUsers = $('#gvUsers').DataTable({
+            data: users,
+            paging: false,
+            columns: [
+                { title: 'Username', data: 'username', className: 'fw-semibold' },
+                { title: 'Full name', data: 'fullName' },
+                { title: 'Role', data: 'roleName', render: d => `<span class="badge ${d === 'Admin' ? 'text-bg-dark' : 'text-bg-secondary'}">${escapeHtml(d)}</span>` },
+                { title: 'Emp ID', data: 'empId' },
+                { title: 'Company', data: 'comcod' },
+                { title: 'Status', data: 'isActive', render: d => d ? '<span class="badge text-bg-success">Active</span>' : '<span class="badge text-bg-danger">Disabled</span>' },
+                { title: 'Last login', data: 'lastLoginAt', className: 'small text-muted' },
+                { title: '', data: null, render: (d, t, f, m) => `<button type="button" class="btn btn-sm btn-outline-secondary" onclick="editUser(${m.row})">Edit</button>` }
+            ]
+        });
+    });
+}
+
+$('#btnNewUser').on('click', function () {
+    $('#UserModalTitle').text('New user');
+    $('#userForm')[0].reset();
+    $('#uId').val('0');
+    $('#uName').prop('readonly', false);
+    $('#uPwd').prop('required', true);
+    $('#lblPwdOpt').text('(min 6 chars)');
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('UserModal')).show();
+});
+
+function editUser(idx) {
+    const u = users[idx];
+    if (!u) return;
+    $('#UserModalTitle').text('Edit ' + u.username);
+    $('#uId').val(u.userId);
+    $('#uName').val(u.username).prop('readonly', true);
+    $('#uFull').val(u.fullName);
+    $('#uRole').val(u.roleName);
+    $('#uEmp').val(u.empId);
+    $('#uCom').val(u.comcod);
+    $('#uPwd').val('').prop('required', false);
+    $('#lblPwdOpt').text('(leave blank to keep current)');
+    $('#uAct').prop('checked', u.isActive);
+    $('#uMcp').prop('checked', u.mustChangePassword);
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('UserModal')).show();
+}
+
+$('#userForm').on('submit', function (e) {
+    e.preventDefault();
+    sendJsonPost(`${basicurl}Admin/SaveUser`, {
+        userId: parseInt($('#uId').val() || '0', 10),
+        username: $('#uName').val(),
+        fullName: $('#uFull').val(),
+        roleName: $('#uRole').val(),
+        empId: $('#uEmp').val(),
+        comcod: $('#uCom').val(),
+        password: $('#uPwd').val(),
+        isActive: $('#uAct').is(':checked'),
+        mustChangePassword: $('#uMcp').is(':checked')
+    }, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        successAlert('User saved.');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('UserModal')).hide();
+        loadUsers();
+    });
+});
+
+$(document).ready(loadUsers);
+</script>
+}

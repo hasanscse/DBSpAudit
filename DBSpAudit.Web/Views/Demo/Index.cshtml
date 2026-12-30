@@ -1,0 +1,126 @@
+@{
+    ViewData["Title"] = "Demo Entry";
+    bool isAdmin = User.IsInRole("Admin");
+}
+
+<div class="d-flex align-items-start justify-content-between flex-wrap gap-2 mb-3">
+    <div>
+        <h3 class="fw-bold mb-1" style="letter-spacing:-0.02em;">Demo entry</h3>
+        <div class="text-muted small">Simulates ERP calls through <code>SP_Call.ExecuteAsync</code> into <b id="lblDemoDb">-</b> to populate <b>SP data calls</b>.</div>
+    </div>
+</div>
+
+<div id="alertNoDemo" class="saas-card p-3 mb-3 d-none">
+    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+        <div class="small"><code>dbo.SP_DEMO_ENTRY</code> is not installed in this database yet.</div>
+        @if (isAdmin)
+        {
+            <button id="btnInstallDemo" type="button" class="btn btn-dark btn-sm"><i class="bi bi-download me-1"></i>Install demo procedure</button>
+        }
+    </div>
+</div>
+
+<div id="demoBody" style="display:none;">
+    @if (isAdmin)
+    {
+        <div class="saas-card p-3 mb-3">
+            <div class="row g-2 align-items-end">
+                <div class="col-md-7">
+                    <label class="form-label small fw-semibold mb-1">Note</label>
+                    <input id="txtNote" type="text" class="form-control form-control-sm" placeholder="Enter a sample ERP note to audit..." />
+                </div>
+                <div class="col-md-5 d-flex gap-2">
+                    <button id="btnSaveNote" type="button" class="btn btn-dark btn-sm"><i class="bi bi-check2 me-1"></i>Save note</button>
+                    <button id="btnFailTest" type="button" class="btn btn-outline-danger btn-sm"><i class="bi bi-exclamation-octagon me-1"></i>Simulate failed call</button>
+                </div>
+            </div>
+        </div>
+    }
+
+    <div class="saas-card p-3">
+        <table id="gvNotes" class="table saas-table table-hover w-100"></table>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+const isAdmin = @(isAdmin ? "true" : "false");
+let dtNotes, rowsNotes = [];
+
+function loadDemo() {
+    const db = funGetDatabase();
+    if (!db) return;
+    $('#lblDemoDb').text(db);
+
+    sendAjaxRequest(`${basicurl}Audit/GetStatus`, 'GET', { database: db }, function (json) {
+        if (json.objError.length) return;
+        const installed = json.obj.demoInstalled;
+        $('#alertNoDemo').toggleClass('d-none', installed);
+        $('#demoBody').toggle(installed);
+        if (installed) loadNotes();
+    });
+}
+
+function loadNotes() {
+    sendAjaxRequest(`${basicurl}Demo/GetNotes`, 'GET', { database: funGetDatabase() }, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        rowsNotes = json.obj || [];
+        if (dtNotes) dtNotes.destroy();
+        $('#gvNotes').empty();
+        dtNotes = $('#gvNotes').DataTable({
+            data: rowsNotes,
+            ordering: false,
+            paging: false,
+            searching: false,
+            info: false,
+            columns: [
+                { title: 'Id', data: 'id', width: '60px' },
+                { title: 'Employee', data: 'empId' },
+                { title: 'Note', data: 'note', render: d => escapeHtml(d) },
+                { title: 'Created by', data: 'createdBy' },
+                { title: 'Created at', data: 'createdAt' },
+                { title: '', data: null, render: (d, t, f) => isAdmin ? `<button type="button" class="btn btn-sm btn-outline-danger" onclick="delNote(${f.id})"><i class="bi bi-trash3"></i></button>` : '' }
+            ],
+            language: { emptyTable: 'No demo notes yet.' }
+        });
+    });
+}
+
+$('#btnInstallDemo').on('click', function () {
+    sendAjaxRequest(`${basicurl}Demo/Install`, 'POST', { database: funGetDatabase() }, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        successAlert('Demo objects installed.');
+        loadDemo();
+    });
+});
+
+$('#btnSaveNote').on('click', function () {
+    const note = $('#txtNote').val().trim();
+    if (!note) { errorAlert('Please enter a note.'); return; }
+    sendAjaxRequest(`${basicurl}Demo/SaveNote`, 'POST', { database: funGetDatabase(), note: note }, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        $('#txtNote').val('');
+        successAlert('Saved. Check SP data calls.');
+        loadNotes();
+    });
+});
+
+function delNote(id) {
+    if (!confirm('Delete this note?')) return;
+    sendAjaxRequest(`${basicurl}Demo/DeleteNote`, 'POST', { database: funGetDatabase(), id: id }, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        successAlert('Deleted. Check SP data calls.');
+        loadNotes();
+    });
+}
+
+$('#btnFailTest').on('click', function () {
+    sendAjaxRequest(`${basicurl}Demo/FailTest`, 'POST', { database: funGetDatabase() }, function (json) {
+        if (json.objError.length) errorAlert(json.objError.join('\n'), 'Expected SQL error logged to SP Audit');
+        else successAlert('Completed.');
+    });
+});
+
+$(document).on('db:ready db:changed', loadDemo);
+</script>
+}

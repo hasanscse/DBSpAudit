@@ -1,0 +1,364 @@
+@{
+    ViewData["Title"] = "Inspect Change & Blame";
+}
+
+<!-- Breadcrumb & Actions -->
+<div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+        <a href="~/Audit/Changes" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Change log</a>
+        <span class="text-muted">/</span>
+        <span class="badge text-bg-light border" id="insDbBadge">@ViewBag.Db</span>
+        <span class="text-muted">/</span>
+        <h4 class="fw-bold mb-0 font-monospace" id="insTitle">@ViewBag.Schema.@ViewBag.Name</h4>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+        <button id="btnCopySql" type="button" class="btn btn-sm btn-outline-secondary"><i class="bi bi-clipboard me-1"></i>Copy SQL</button>
+        <button id="btnDlSql" type="button" class="btn btn-sm btn-outline-secondary"><i class="bi bi-download me-1"></i>Download .sql</button>
+    </div>
+</div>
+
+<!-- Commit-style Metadata Banner -->
+<div id="commitBanner" class="saas-card p-3 mb-3">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+        <div>
+            <div class="d-flex align-items-center gap-2 flex-wrap mb-1" id="commitBadges"></div>
+            <div class="small text-muted" id="commitAuthorLine">Loading change metadata...</div>
+        </div>
+        <div class="text-end">
+            <div class="small font-monospace" id="commitStatsLine"></div>
+            <div class="small text-muted" id="commitHostLine"></div>
+        </div>
+    </div>
+</div>
+
+<!-- GitHub-Style View Tabs & Version Compare Controls -->
+<div class="saas-card overflow-hidden">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 px-3 py-2 border-bottom" style="background:var(--app-nav-hover);">
+        <div class="pill-tabs" id="ghTabs">
+            <button type="button" class="pill-tab active" data-tab="diff"><i class="bi bi-file-diff me-1"></i>Diff</button>
+            <button type="button" class="pill-tab" data-tab="blame"><i class="bi bi-person-lines-fill me-1"></i>Blame</button>
+            <button type="button" class="pill-tab" data-tab="history"><i class="bi bi-clock-history me-1"></i>History <span id="histBadge" class="badge text-bg-secondary ms-1">0</span></button>
+            <button type="button" class="pill-tab" data-tab="source"><i class="bi bi-code-square me-1"></i>Source</button>
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center gap-2" id="compareControls">
+            <span class="small text-muted">Compare:</span>
+            <select id="selBaseVer" class="form-select form-select-sm" style="width:auto;"></select>
+            <i class="bi bi-arrow-right text-muted small"></i>
+            <select id="selTargetVer" class="form-select form-select-sm" style="width:auto;"></select>
+
+            <div class="btn-group btn-group-sm ms-1" id="diffLayoutGrp">
+                <input type="radio" class="btn-check" name="diffLayout" id="layUnified" value="unified" checked />
+                <label class="btn btn-outline-secondary" for="layUnified">Unified</label>
+                <input type="radio" class="btn-check" name="diffLayout" id="laySplit" value="split" />
+                <label class="btn btn-outline-secondary" for="laySplit">Split</label>
+            </div>
+
+            <div class="form-check form-switch mb-0 ms-1" id="changesOnlyWrap">
+                <input class="form-check-input" type="checkbox" id="chkChangesOnly" checked />
+                <label class="form-check-label small" for="chkChangesOnly">Changes only</label>
+            </div>
+        </div>
+    </div>
+
+    <div id="paneBody" style="max-height:70vh;overflow:auto;">
+        <div class="p-4 text-center text-muted small">Loading...</div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+const ctx = {
+    db: '@ViewBag.Db',
+    schema: '@ViewBag.Schema',
+    name: '@ViewBag.Name',
+    auditId: @ViewBag.AuditId,
+    baseVersion: @ViewBag.BaseVersion,
+    targetVersion: @ViewBag.TargetVersion
+};
+
+let inspectData = null;
+let activeTab = 'diff';
+
+function loadInspect() {
+    const db = ctx.db || funGetDatabase();
+    if (!db || !ctx.name) return;
+    $('#insDbBadge').text(db);
+
+    sendAjaxRequest(`${basicurl}Audit/InspectObject`, 'GET', {
+        database: db,
+        schema: ctx.schema,
+        name: ctx.name,
+        auditId: ctx.auditId,
+        baseVersion: ctx.baseVersion,
+        targetVersion: ctx.targetVersion
+    }, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        inspectData = json.obj;
+        $('#histBadge').text((inspectData.versions || []).length);
+
+        const $base = $('#selBaseVer').empty().append(new Option('Empty (initial)', '0'));
+        const $target = $('#selTargetVer').empty();
+        (inspectData.versions || []).forEach(v => {
+            $base.append(new Option(`v${v.versionNumber} (${v.eventTime})`, v.versionNumber));
+            $target.append(new Option(`v${v.versionNumber} (${v.eventTime})`, v.versionNumber));
+        });
+
+        if (inspectData.compare) {
+            $base.val(inspectData.compare.baseVersion);
+            $target.val(inspectData.compare.targetVersion);
+            updateBanner(inspectData.compare);
+        } else {
+            $('#commitBadges').html('<span class="badge text-bg-secondary">Current live object</span>');
+            $('#commitAuthorLine').text('No version history recorded in SP_DEFINITION_AUDIT yet.');
+            activeTab = 'source';
+            setActiveTab('source');
+        }
+        renderActiveTab();
+    });
+}
+
+function reloadCompare() {
+    const db = ctx.db || funGetDatabase();
+    const baseVer = parseInt($('#selBaseVer').val() || '0', 10);
+    const targetVer = parseInt($('#selTargetVer').val() || '0', 10);
+    if (!targetVer) return;
+
+    sendAjaxRequest(`${basicurl}Audit/CompareVersions`, 'GET', {
+        database: db,
+        schema: ctx.schema,
+        name: ctx.name,
+        baseVersion: baseVer,
+        targetVersion: targetVer
+    }, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        inspectData.compare = json.obj;
+        updateBanner(json.obj);
+        renderActiveTab();
+    });
+}
+
+function updateBanner(cmp) {
+    const m = cmp.targetMeta;
+    if (!m) return;
+    const actCls = m.actionLabel === 'Drop' ? 'action-drop' : (m.actionLabel === 'Create' ? 'action-create' : 'action-alter');
+    let badges = `<span class="action-badge ${actCls}">${escapeHtml(m.actionLabel)}</span>
+                  <span class="badge text-bg-light border">version ${m.versionNumber}</span>`;
+    if (m.isLostCode) badges += `<span class="danger-chip">${m.linesRemoved} lines of code removed</span>`;
+    if (m.revertedFromVersion) {
+        badges += `<span class="danger-chip" style="cursor:pointer;" onclick="compareAgainst(${m.revertedFromVersion},${m.versionNumber})">Same as old version ${m.revertedFromVersion} (click to verify)</span>`;
+    }
+    $('#commitBadges').html(badges);
+
+    const who = m.personName ? `${m.personName} (SQL login: ${m.loginName})` : m.loginName;
+    $('#commitAuthorLine').html(`<b>${escapeHtml(who)}</b> &middot; ${escapeHtml(m.eventTime)} &middot; ${escapeHtml(m.programName || 'SQL Client')}`);
+    $('#commitStatsLine').html(`<span class="text-success">+${cmp.added}</span> <span class="text-danger ms-1">-${cmp.removed}</span> ${renderDiffBlocks(cmp.added, cmp.removed)}`);
+    $('#commitHostLine').text(`${m.hostName || '-'} · ${m.ipCategory} ${m.clientIp}`);
+}
+
+function compareAgainst(baseV, targetV) {
+    $('#selBaseVer').val(baseV);
+    $('#selTargetVer').val(targetV);
+    setActiveTab('diff');
+    reloadCompare();
+}
+
+function setActiveTab(tab) {
+    activeTab = tab;
+    $('#ghTabs .pill-tab').removeClass('active');
+    $(`#ghTabs .pill-tab[data-tab="${tab}"]`).addClass('active');
+    const isDiff = tab === 'diff';
+    $('#diffLayoutGrp').toggle(isDiff);
+    $('#changesOnlyWrap').toggle(isDiff);
+    $('#compareControls').toggle(tab === 'diff' || tab === 'blame' || tab === 'source');
+}
+
+function renderActiveTab() {
+    const $host = $('#paneBody').empty();
+    if (!inspectData) return;
+
+    if (activeTab === 'history') {
+        const vers = inspectData.versions || [];
+        if (!vers.length) {
+            $host.html('<div class="p-4 text-center text-muted small">No saved versions yet.</div>');
+            return;
+        }
+        let rows = '';
+        vers.forEach(v => {
+            const who = v.personName ? `${v.personName} (${v.loginName})` : v.loginName;
+            let flags = '';
+            if (v.isLostCode) flags += `<span class="danger-chip">${v.linesRemoved} lines removed</span>`;
+            if (v.revertedFromVersion) flags += `<span class="danger-chip">Same as v${v.revertedFromVersion}</span>`;
+            rows += `<tr>
+                <td class="fw-bold font-monospace">v${v.versionNumber}</td>
+                <td><span class="action-badge ${v.actionLabel === 'Create' ? 'action-create' : (v.actionLabel === 'Drop' ? 'action-drop' : 'action-alter')}">${escapeHtml(v.actionLabel)}</span> ${flags}</td>
+                <td><div class="fw-medium">${escapeHtml(who)}</div><div class="small text-muted">${escapeHtml(v.hostName)} (${escapeHtml(v.clientIp)})</div></td>
+                <td class="small">${escapeHtml(v.eventTime)}</td>
+                <td class="font-monospace small"><span class="text-success">+${v.linesAdded}</span> <span class="text-danger">-${v.linesRemoved}</span> ${renderDiffBlocks(v.linesAdded, v.linesRemoved)}</td>
+                <td class="text-end">
+                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="compareAgainst(${v.versionNumber > 1 ? v.versionNumber - 1 : 0},${v.versionNumber})">Diff</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" onclick="showBlameFor(${v.versionNumber})">Blame</button>
+                </td>
+            </tr>`;
+        });
+        $host.html(`<table class="table saas-table table-hover mb-0"><thead><tr><th>Ver</th><th>Action</th><th>Author &amp; PC</th><th>Time</th><th>Changes</th><th></th></tr></thead><tbody>${rows}</tbody></table>`);
+        return;
+    }
+
+    if (activeTab === 'source') {
+        let sql = inspectData.liveDefinition || '';
+        if (inspectData.compare && inspectData.compare.targetMeta)
+            sql = inspectData.compare.targetMeta.tsqlCommand || sql;
+        const lines = sql.replace(/\r\n/g, '\n').split('\n');
+        let html = '<table class="gh-code-table">';
+        lines.forEach((ln, idx) => {
+            html += `<tr><td class="gh-ln">${idx + 1}</td><td class="gh-code-cell">${escapeHtml(ln)}</td></tr>`;
+        });
+        html += '</table>';
+        $host.html(html);
+        return;
+    }
+
+    const cmp = inspectData.compare;
+    if (!cmp) {
+        $host.html('<div class="p-4 text-center text-muted small">No version history available to diff or blame yet.</div>');
+        return;
+    }
+
+    if (activeTab === 'blame') {
+        const lines = cmp.blameLines || [];
+        if (!lines.length) {
+            $host.html('<div class="p-4 text-center text-muted small">No lines found.</div>');
+            return;
+        }
+        let html = '<table class="gh-code-table">';
+        let prevVer = -1, alt = false;
+        lines.forEach(b => {
+            const changed = b.versionNumber !== prevVer;
+            if (changed) alt = !alt;
+            const sepCls = changed && prevVer !== -1 ? 'gh-blame-sep' : '';
+            const bgCls = alt ? 'gh-blame-alt' : '';
+            const who = b.personName || b.loginName || 'unknown';
+            const gutter = changed
+                ? `<div class="d-flex justify-content-between align-items-center gap-1">
+                        <span class="fw-semibold text-truncate" title="${escapeHtml(who)} on ${escapeHtml(b.hostName)}">${escapeHtml(who)}</span>
+                        <a href="javascript:void(0)" class="badge text-bg-light border text-decoration-none" onclick="compareAgainst(${b.versionNumber > 1 ? b.versionNumber - 1 : 0},${b.versionNumber})">v${b.versionNumber}</a>
+                   </div>
+                   <div class="text-truncate" style="font-size:10.5px;">${escapeHtml(b.eventTime)} &middot; ${escapeHtml(b.hostName)}</div>`
+                : '';
+            html += `<tr class="${sepCls}"><td class="gh-blame-gutter ${bgCls}">${gutter}</td><td class="gh-ln">${b.lineNumber}</td><td class="gh-code-cell">${escapeHtml(b.text)}</td></tr>`;
+            prevVer = b.versionNumber;
+        });
+        html += '</table>';
+        $host.html(html);
+        return;
+    }
+
+    // Diff tab (Unified or Split)
+    const diff = cmp.diffLines || [];
+    if (!diff.length) {
+        $host.html('<div class="p-4 text-center text-muted small">No differences between selected versions.</div>');
+        return;
+    }
+
+    const changesOnly = $('#chkChangesOnly').is(':checked');
+    const CONTEXT = 3;
+    const keep = new Array(diff.length).fill(!changesOnly);
+    if (changesOnly) {
+        diff.forEach((d, idx) => {
+            if (d.op !== ' ') {
+                for (let k = Math.max(0, idx - CONTEXT); k <= Math.min(diff.length - 1, idx + CONTEXT); k++) keep[k] = true;
+            }
+        });
+    }
+
+    const layout = $('input[name="diffLayout"]:checked').val() || 'unified';
+    if (layout === 'unified') {
+        let html = '<table class="gh-code-table">', gap = false;
+        diff.forEach((d, idx) => {
+            if (!keep[idx]) { gap = true; return; }
+            if (gap) { html += `<tr class="gh-row-gap"><td colspan="4">... unchanged lines hidden ...</td></tr>`; gap = false; }
+            const cls = d.op === '+' ? 'gh-row-add' : (d.op === '-' ? 'gh-row-del' : '');
+            html += `<tr class="${cls}">
+                <td class="gh-ln">${d.oldLine ?? ''}</td>
+                <td class="gh-ln">${d.newLine ?? ''}</td>
+                <td class="gh-sign">${d.op === ' ' ? '&nbsp;' : d.op}</td>
+                <td class="gh-code-cell">${escapeHtml(d.text)}</td>
+            </tr>`;
+        });
+        if (html === '<table class="gh-code-table">')
+            html += `<tr><td colspan="4" class="p-4 text-center text-muted">No changed lines between v${cmp.baseVersion} and v${cmp.targetVersion}.</td></tr>`;
+        html += '</table>';
+        $host.html(html);
+    } else {
+        // Side-by-side Split Diff (pairs consecutive '-' and '+' lines!)
+        const rows = [];
+        let i = 0;
+        while (i < diff.length) {
+            if (!keep[i]) {
+                rows.push({ gap: true });
+                while (i < diff.length && !keep[i]) i++;
+                continue;
+            }
+            if (diff[i].op === ' ') {
+                rows.push({ left: diff[i], right: diff[i] });
+                i++;
+            } else {
+                const dels = [], adds = [];
+                while (i < diff.length && keep[i] && diff[i].op !== ' ') {
+                    if (diff[i].op === '-') dels.push(diff[i]);
+                    else adds.push(diff[i]);
+                    i++;
+                }
+                const max = Math.max(dels.length, adds.length);
+                for (let k = 0; k < max; k++) rows.push({ left: dels[k] || null, right: adds[k] || null });
+            }
+        }
+        let html = '<table class="gh-split-table">';
+        rows.forEach(r => {
+            if (r.gap) { html += `<tr class="gh-row-gap"><td colspan="4">... unchanged lines hidden ...</td></tr>`; return; }
+            const l = r.left, rt = r.right;
+            const lCls = l ? (l.op === '-' ? 'gh-row-del' : '') : '';
+            const rCls = rt ? (rt.op === '+' ? 'gh-row-add' : '') : '';
+            html += `<tr>
+                <td class="gh-ln ${lCls ? 'bg-danger-subtle' : ''}">${l ? (l.oldLine ?? '') : ''}</td>
+                <td class="${l ? (l.op === '-' ? 'bg-danger-subtle' : '') : 'gh-split-empty'}">${l ? escapeHtml(l.text) : ''}</td>
+                <td class="gh-ln ${rCls ? 'bg-success-subtle' : ''}">${rt ? (rt.newLine ?? '') : ''}</td>
+                <td class="${rt ? (rt.op === '+' ? 'bg-success-subtle' : '') : 'gh-split-empty'}">${rt ? escapeHtml(rt.text) : ''}</td>
+            </tr>`;
+        });
+        html += '</table>';
+        $host.html(html);
+    }
+}
+
+function showBlameFor(ver) {
+    $('#selTargetVer').val(ver);
+    setActiveTab('blame');
+    reloadCompare();
+}
+
+function getCurrentSqlText() {
+    if (inspectData?.compare?.targetMeta?.tsqlCommand) return inspectData.compare.targetMeta.tsqlCommand;
+    return inspectData?.liveDefinition || '';
+}
+
+$('#btnCopySql').on('click', function () {
+    navigator.clipboard.writeText(getCurrentSqlText()).then(() => successAlert('SQL copied to clipboard.'));
+});
+
+$('#btnDlSql').on('click', function () {
+    const blob = new Blob([getCurrentSqlText()], { type: 'text/sql;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${ctx.schema}.${ctx.name}.sql`;
+    a.click();
+});
+
+$('#ghTabs .pill-tab').on('click', function () { setActiveTab($(this).data('tab')); renderActiveTab(); });
+$('#selBaseVer, #selTargetVer').on('change', reloadCompare);
+$('#chkChangesOnly, input[name="diffLayout"]').on('change', renderActiveTab);
+
+$(document).on('db:ready', loadInspect);
+</script>
+}

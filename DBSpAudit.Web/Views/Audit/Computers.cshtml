@@ -1,0 +1,147 @@
+@{
+    ViewData["Title"] = "PCs";
+    bool isAdmin = User.IsInRole("Admin");
+}
+
+<div class="d-flex align-items-start justify-content-between flex-wrap gap-2 mb-3">
+    <div>
+        <h3 class="fw-bold mb-1" style="letter-spacing:-0.02em;">PCs</h3>
+        <div class="text-muted small">Computers that made changes. An administrator writes down whose PC it is. Times are <span id="lblPcTz">local time</span>.</div>
+    </div>
+</div>
+
+<div class="saas-card overflow-hidden">
+    <div class="d-flex align-items-center justify-content-between px-3 py-3 border-bottom">
+        <div class="fw-bold" id="lblPcCount">0 PCs</div>
+        <a href="javascript:void(0)" id="btnUnassigned" class="small text-decoration-none">0 without a person's name</a>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table saas-table mb-0">
+            <thead>
+                <tr>
+                    <th>PC name</th>
+                    <th>Address seen by SQL Server</th>
+                    <th>Logins</th>
+                    <th>Last change</th>
+                    <th>Person</th>
+                    <th>Local IP</th>
+                    @if (isAdmin) { <th style="width:85px;"></th> }
+                </tr>
+            </thead>
+            <tbody id="pcBody">
+                <tr><td colspan="7" class="text-center text-muted py-4 small">Loading...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Assign Person / Local IP Modal (Admin) -->
+<div class="modal fade" id="PcMapModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header">
+                <h6 class="modal-title fw-bold" id="PcMapTitle">Assign PC owner</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <form id="pcMapForm">
+                <div class="modal-body">
+                    <input type="hidden" id="pmHost" />
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Person name</label>
+                        <input id="pmPerson" type="text" class="form-control form-control-sm" placeholder="e.g. Sadeq" />
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Local IP (optional)</label>
+                        <input id="pmIp" type="text" class="form-control form-control-sm" placeholder="e.g. 192.168.1.45" />
+                    </div>
+                    <div>
+                        <label class="form-label small fw-semibold">Notes</label>
+                        <input id="pmNotes" type="text" class="form-control form-control-sm" />
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-light" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-sm btn-primary">Save</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+const isAdmin = @(isAdmin ? "true" : "false");
+let pcOnlyUnassigned = false;
+let pcList = [];
+
+function loadComputers() {
+    sendAjaxRequest(`${basicurl}Audit/GetComputers`, 'GET', { database: '__ALL__', onlyUnassigned: pcOnlyUnassigned }, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        pcList = json.obj || [];
+        const unassignedCount = pcList.filter(p => !p.personName).length;
+        $('#lblPcCount').text(`${pcList.length} PCs`);
+        $('#btnUnassigned').text(pcOnlyUnassigned ? 'Show all PCs' : `${unassignedCount} without a person's name`);
+
+        const $tb = $('#pcBody').empty();
+        if (!pcList.length) {
+            $tb.html(`<tr><td colspan="7" class="text-center text-muted py-4 small">No workstations recorded yet.</td></tr>`);
+            return;
+        }
+
+        pcList.forEach((p, idx) => {
+            const addrHtml = (p.addresses || []).map(a =>
+                `<div class="mb-1"><div class="fw-medium font-monospace small">${escapeHtml(a.ip)}</div><div class="text-muted" style="font-size:11.5px;">${escapeHtml(a.category)}</div></div>`
+            ).join('');
+
+            $tb.append(`
+            <tr>
+                <td>
+                    <div class="fw-bold font-monospace">${escapeHtml(p.hostName)}</div>
+                    <div class="text-muted small">${fmtNumber(p.recordedCount)} recorded</div>
+                </td>
+                <td>${addrHtml || '<span class="text-muted small">-</span>'}</td>
+                <td class="small">${escapeHtml(p.logins || '-')}</td>
+                <td class="small">${escapeHtml(p.lastChange)}</td>
+                <td>${p.personName ? `<span class="fw-medium">${escapeHtml(p.personName)}</span>` : '<span class="text-muted">Not set</span>'}</td>
+                <td class="font-monospace small">${p.localIp ? escapeHtml(p.localIp) : '<span class="text-muted">Not set</span>'}</td>
+                ${isAdmin ? `<td class="text-end"><button type="button" class="btn btn-sm btn-outline-secondary" onclick="editPc(${idx})">Edit</button></td>` : ''}
+            </tr>`);
+        });
+    });
+}
+
+function editPc(idx) {
+    const p = pcList[idx];
+    if (!p) return;
+    $('#PcMapTitle').text(p.hostName);
+    $('#pmHost').val(p.hostName);
+    $('#pmPerson').val(p.personName || '');
+    $('#pmIp').val(p.localIp || '');
+    $('#pmNotes').val(p.notes || '');
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('PcMapModal')).show();
+}
+
+$('#pcMapForm').on('submit', function (e) {
+    e.preventDefault();
+    sendJsonPost(`${basicurl}Audit/SaveComputerMapping`, {
+        hostName: $('#pmHost').val(),
+        personName: $('#pmPerson').val(),
+        localIp: $('#pmIp').val(),
+        notes: $('#pmNotes').val()
+    }, function (json) {
+        if (json.objError.length) { errorAlert(json.objError.join('\n')); return; }
+        successAlert('PC mapping saved.');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('PcMapModal')).hide();
+        loadComputers();
+    });
+});
+
+$('#btnUnassigned').on('click', function () {
+    pcOnlyUnassigned = !pcOnlyUnassigned;
+    loadComputers();
+});
+
+$(document).on('db:ready', loadComputers);
+</script>
+}
